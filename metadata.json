@@ -1,0 +1,6 @@
+{
+  "name": "Atrium Visual Mind-Map",
+  "description": "A zero-dependency PWA spatial memory cockpit that transforms raw notes, emails, and JSON/Markdown blueprints into an orbital visual mind-map with companion-avatar confirmation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
