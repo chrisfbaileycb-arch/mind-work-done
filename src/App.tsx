@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BlueprintDrawer } from './components/BlueprintDrawer';
+import { GuideAndKeyModal } from './components/GuideAndKeyModal';
 import { IntakeRail } from './components/IntakeRail';
 import { OrbitalCanvas } from './components/OrbitalCanvas';
 import { VaultModal } from './components/VaultModal';
@@ -24,6 +25,14 @@ import {
   parseIntakeText,
   SAMPLE_BLUEPRINTS,
 } from './utils/parsers';
+import {
+  aiCompanionReview,
+  aiExtractIntakeNodes,
+  clearSessionKeyConfig,
+  loadSessionKeyConfig,
+  saveSessionKeyConfig,
+  SessionKeyConfig,
+} from './utils/sessionKey';
 
 const STORAGE_KEY = 'atrium-mindmap-v1';
 
@@ -66,8 +75,18 @@ export default function App() {
 
   // Modal & Mobile View Tabs
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [guideModal, setGuideModal] = useState<{ open: boolean; tab: 'readme' | 'key' }>({
+    open: false,
+    tab: 'readme',
+  });
   const [mobileTab, setMobileTab] = useState<'map' | 'intake' | 'blueprint'>('map');
   const [showIOSInstallGuide, setShowIOSInstallGuide] = useState<boolean>(false);
+
+  // Ephemeral front-end session API key (sessionStorage only; deletes when browser session closes)
+  const [sessionConfig, setSessionConfig] = useState<SessionKeyConfig>(() => loadSessionKeyConfig());
+  const [isAIExtracting, setIsAIExtracting] = useState<boolean>(false);
+  const [isAICompanionLoading, setIsAICompanionLoading] = useState<boolean>(false);
+  const [aiCompanionOverride, setAiCompanionOverride] = useState<string | null>(null);
 
   // Toast announcement state
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -190,9 +209,17 @@ export default function App() {
     };
   }, [vault.nodes]);
 
+  const hasSessionApiKey = sessionConfig.apiKey.trim().length > 0;
+
+  useEffect(() => {
+    setAiCompanionOverride(null);
+  }, [selectedNodeId, activeAvatar]);
+
   const companionReply = useMemo(
-    () => buildCompanionMessage(activeAvatar, selectedNode, intakeText, stats),
-    [activeAvatar, selectedNode, intakeText, stats]
+    () =>
+      aiCompanionOverride ||
+      buildCompanionMessage(activeAvatar, selectedNode, intakeText, stats),
+    [aiCompanionOverride, activeAvatar, selectedNode, intakeText, stats]
   );
 
   // Actions: Approve, Deny, Edit, Update, Delete
@@ -389,6 +416,67 @@ export default function App() {
     [intakeText, commitVaultChange, triggerToast, activeAvatar, voiceEnabled]
   );
 
+  // AI-Assisted Intake Extraction using ephemeral session API key
+  const handleAIExtractIntake = useCallback(async () => {
+    if (!hasSessionApiKey) {
+      setGuideModal({ open: true, tab: 'key' });
+      return;
+    }
+    if (!intakeText.trim()) {
+      triggerToast('Paste an email, transcript, or raw notes in the intake box first.');
+      return;
+    }
+    setIsAIExtracting(true);
+    try {
+      const extracted = await aiExtractIntakeNodes(sessionConfig, intakeText);
+      commitVaultChange(
+        (prev) => ({
+          nodes: [...prev.nodes, ...extracted.nodes],
+          edges: [...prev.edges, ...extracted.edges],
+        }),
+        {
+          action: 'intake',
+          summary: `AI extracted ${extracted.nodes.length} staged node${extracted.nodes.length > 1 ? 's' : ''} (${extracted.summary}).`,
+          nodeIds: extracted.nodes.map((n) => n.id),
+        }
+      );
+      setSelectedNodeId(extracted.nodes[0]?.id || null);
+      setIntakeText('');
+      setMobileTab('map');
+      setAiCompanionOverride(extracted.summary);
+      triggerToast(extracted.summary);
+      speakPlainEnglishConfirmation(extracted.summary, activeAvatar, voiceEnabled);
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'AI extraction failed.');
+    } finally {
+      setIsAIExtracting(false);
+    }
+  }, [hasSessionApiKey, intakeText, sessionConfig, commitVaultChange, triggerToast, activeAvatar, voiceEnabled]);
+
+  // AI-Assisted Companion Check using ephemeral session API key
+  const handleAICompanionCheck = useCallback(async () => {
+    if (!hasSessionApiKey) {
+      setGuideModal({ open: true, tab: 'key' });
+      return;
+    }
+    setIsAICompanionLoading(true);
+    try {
+      const reply = await aiCompanionReview(
+        sessionConfig,
+        activeAvatar,
+        selectedNode,
+        vault.nodes,
+        intakeText
+      );
+      setAiCompanionOverride(reply);
+      speakPlainEnglishConfirmation(reply, activeAvatar, voiceEnabled);
+    } catch (err) {
+      triggerToast(err instanceof Error ? err.message : 'AI companion check failed.');
+    } finally {
+      setIsAICompanionLoading(false);
+    }
+  }, [hasSessionApiKey, sessionConfig, activeAvatar, selectedNode, vault.nodes, intakeText, voiceEnabled, triggerToast]);
+
   // Render Blueprint from Right Drawer
   const handleRenderBlueprint = useCallback(
     (kind: 'auto' | 'json' | 'md' | 'jsx') => {
@@ -519,17 +607,6 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => setStageFilter('brainstorm')}
-            className={`transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
-              stageFilter === 'brainstorm'
-                ? 'text-violet-300 border-b border-violet-400'
-                : 'hover:text-slate-200'
-            }`}
-          >
-            Brainstorm
-          </button>
-          <button
-            type="button"
             onClick={() => setStageFilter('approved')}
             className={`transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
               stageFilter === 'approved'
@@ -545,6 +622,15 @@ export default function App() {
             className="hover:text-slate-200 transition-colors whitespace-nowrap shrink-0 pb-0.5"
           >
             Vault Ledger
+          </button>
+          <button
+            type="button"
+            onClick={() => setGuideModal({ open: true, tab: 'readme' })}
+            className={`transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+              hasSessionApiKey ? 'text-emerald-300 hover:text-emerald-200' : 'hover:text-slate-200'
+            }`}
+          >
+            Guide &amp; Key
           </button>
         </nav>
 
@@ -621,6 +707,8 @@ export default function App() {
             intakeText={intakeText}
             onChangeIntakeText={setIntakeText}
             onCreateFromIntake={handleCreateFromIntake}
+            onAIExtractIntake={handleAIExtractIntake}
+            isAIExtracting={isAIExtracting}
             onFileImport={handleFileImport}
             activeAvatar={activeAvatar}
             onSelectAvatar={(av) => {
@@ -629,6 +717,10 @@ export default function App() {
               speakPlainEnglishConfirmation(nextMsg, av, voiceEnabled);
             }}
             companionReply={companionReply}
+            onAICompanionCheck={handleAICompanionCheck}
+            isAICompanionLoading={isAICompanionLoading}
+            hasSessionApiKey={hasSessionApiKey}
+            onOpenSessionKeyModal={() => setGuideModal({ open: true, tab: 'key' })}
             voiceEnabled={voiceEnabled}
             onToggleVoice={setVoiceEnabled}
             onSpeakNow={() => speakPlainEnglishConfirmation(companionReply, activeAvatar, true)}
@@ -743,14 +835,38 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3 text-[11.5px]">
+          <button
+            type="button"
+            onClick={() => setGuideModal({ open: true, tab: 'readme' })}
+            className="text-slate-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            README &amp; Workflows
+          </button>
+          <span aria-hidden="true" className="text-slate-600">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() => setGuideModal({ open: true, tab: 'key' })}
+            className={`transition-colors whitespace-nowrap shrink-0 ${
+              hasSessionApiKey
+                ? 'text-emerald-400 hover:text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {hasSessionApiKey ? 'Session Key Active' : 'Session API Key'}
+          </button>
+          <span aria-hidden="true" className="hidden md:inline text-slate-600">
+            ·
+          </span>
           <span
             id="vaultState"
             title="All writes are local and auditable."
-            className="hidden md:inline text-slate-400"
+            className="hidden lg:inline text-slate-400"
           >
-            Safe Local Vault · Nothing leaves this device
+            Safe Local Vault · Key wipes on close
           </span>
-          <span aria-hidden="true" className="hidden md:inline text-slate-600">
+          <span aria-hidden="true" className="hidden lg:inline text-slate-600">
             ·
           </span>
           <button
@@ -803,6 +919,35 @@ export default function App() {
           setUndoStack((u) => [...u, vault]);
           setVault(INITIAL_SEED_SNAPSHOT);
           triggerToast('Loaded default spatial vault seed.');
+        }}
+      />
+
+      {/* README, Recommended Workflows & Session-Only API Key Modal */}
+      <GuideAndKeyModal
+        isOpen={guideModal.open}
+        initialTab={guideModal.tab}
+        onClose={() => setGuideModal((prev) => ({ ...prev, open: false }))}
+        sessionConfig={sessionConfig}
+        onSaveSessionConfig={(cfg) => {
+          saveSessionKeyConfig(cfg);
+          setSessionConfig(cfg);
+          triggerToast('Session API key saved — deletes automatically when this tab closes.');
+        }}
+        onClearSessionConfig={() => {
+          clearSessionKeyConfig();
+          setSessionConfig((prev) => ({ ...prev, apiKey: '' }));
+          setAiCompanionOverride(null);
+          triggerToast('Session API key cleared from browser memory.');
+        }}
+        onLoadExampleIntake={(text) => {
+          setIntakeText(text);
+          setMobileTab('intake');
+          triggerToast('Example loaded into Intake Queue.');
+        }}
+        onLoadExampleBlueprint={(snippet) => {
+          setBlueprintSnippet(snippet);
+          setMobileTab('blueprint');
+          triggerToast('Example loaded into Blueprint Importer.');
         }}
       />
 

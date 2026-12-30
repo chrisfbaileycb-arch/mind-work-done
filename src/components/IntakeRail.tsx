@@ -6,10 +6,16 @@ interface IntakeRailProps {
   intakeText: string;
   onChangeIntakeText: (val: string) => void;
   onCreateFromIntake: (raw?: string) => void;
+  onAIExtractIntake: () => void;
+  isAIExtracting: boolean;
   onFileImport: (content: string, filename: string) => void;
   activeAvatar: CompanionAvatarId;
   onSelectAvatar: (avatar: CompanionAvatarId) => void;
   companionReply: string;
+  onAICompanionCheck: () => void;
+  isAICompanionLoading: boolean;
+  hasSessionApiKey: boolean;
+  onOpenSessionKeyModal: () => void;
   voiceEnabled: boolean;
   onToggleVoice: (enabled: boolean) => void;
   onSpeakNow: () => void;
@@ -26,10 +32,16 @@ export const IntakeRail: React.FC<IntakeRailProps> = ({
   intakeText,
   onChangeIntakeText,
   onCreateFromIntake,
+  onAIExtractIntake,
+  isAIExtracting,
   onFileImport,
   activeAvatar,
   onSelectAvatar,
   companionReply,
+  onAICompanionCheck,
+  isAICompanionLoading,
+  hasSessionApiKey,
+  onOpenSessionKeyModal,
   voiceEnabled,
   onToggleVoice,
   onSpeakNow,
@@ -65,15 +77,20 @@ export const IntakeRail: React.FC<IntakeRailProps> = ({
   };
 
   return (
-    <aside className="w-full lg:w-[320px] xl:w-[340px] shrink-0 flex flex-col rounded-xl bg-[#111722]/90 border border-white/[0.08] overflow-hidden">
+    <aside className="w-full lg:w-[320px] xl:w-[340px] shrink-0 flex flex-col rounded-xl bg-[#111722]/90 border border-white/[0.08] overflow-y-auto">
       {/* Section Header */}
       <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
         <span className="text-xs font-semibold tracking-tight text-slate-200">
-          Intake Queue · Local Parse
+          Intake Queue · {hasSessionApiKey ? 'Local + AI Key' : 'Local Parse'}
         </span>
-        <span className="text-[11px] font-mono text-slate-400">
-          Stage 01
-        </span>
+        <button
+          type="button"
+          onClick={onOpenSessionKeyModal}
+          className="text-[11px] font-mono text-emerald-400 hover:text-emerald-300 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
+          title="Configure an ephemeral front-end API key that deletes when your browser session closes"
+        >
+          {hasSessionApiKey ? 'Session Key On' : '+ Session Key'}
+        </button>
       </div>
 
       {/* Raw Intake Textarea */}
@@ -183,18 +200,31 @@ export const IntakeRail: React.FC<IntakeRailProps> = ({
 
       {/* Companion Avatar — Plain-English Check */}
       <section id="confirm" className="border-t border-white/[0.08] p-3 space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold text-white">
-            Companion Avatar · Plain-English Gate
+            Companion Avatar
           </p>
-          <button
-            type="button"
-            onClick={onSpeakNow}
-            className="text-[11px] text-emerald-400 hover:text-emerald-300 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
-            title="Speak current confirmation aloud using Web Speech synthesis"
-          >
-            Speak Aloud
-          </button>
+          <div className="flex items-center gap-2.5">
+            {hasSessionApiKey && (
+              <button
+                type="button"
+                disabled={isAICompanionLoading}
+                onClick={onAICompanionCheck}
+                className="text-[11px] text-violet-300 hover:text-violet-200 disabled:opacity-50 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
+                title="Generate a plain-English check using your session API key"
+              >
+                {isAICompanionLoading ? 'Checking…' : 'AI Check'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onSpeakNow}
+              className="text-[11px] text-emerald-400 hover:text-emerald-300 underline-offset-2 hover:underline whitespace-nowrap shrink-0"
+              title="Speak current confirmation aloud using Web Speech synthesis"
+            >
+              Speak Aloud
+            </button>
+          </div>
         </div>
 
         {/* Persona Switcher */}
@@ -245,7 +275,7 @@ export const IntakeRail: React.FC<IntakeRailProps> = ({
       </section>
 
       {/* Primary Action Footer */}
-      <div className="mt-auto border-t border-white/[0.08] p-3">
+      <div className="mt-auto border-t border-white/[0.08] p-3 space-y-2">
         <button
           id="addBtn"
           type="button"
@@ -264,6 +294,17 @@ export const IntakeRail: React.FC<IntakeRailProps> = ({
           </svg>
           Create Node from Intake
         </button>
+
+        {hasSessionApiKey && (
+          <button
+            type="button"
+            disabled={isAIExtracting}
+            onClick={onAIExtractIntake}
+            className="w-full flex items-center justify-center gap-2 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/40 px-4 py-2 text-xs font-semibold text-violet-200 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isAIExtracting ? 'Extracting Nodes with Session Key…' : 'AI Extract Nodes (Session Key)'}
+          </button>
+        )}
       </div>
     </aside>
   );
