@@ -60,18 +60,37 @@ export const OrbitalCanvas: React.FC<OrbitalCanvasProps> = ({
     origY: 0,
   });
 
-  // Center the viewport on mount and resize
+  const hasUserPannedRef = useRef(false);
+
+  // Center the viewport on mount and whenever container dimensions change
   const recenterViewport = useCallback(() => {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    hasUserPannedRef.current = false;
     setPan({ x: rect.width / 2, y: rect.height / 2 });
     setZoom(rect.width < 768 ? 0.62 : 0.85);
   }, []);
 
   useEffect(() => {
     recenterViewport();
-    window.addEventListener('resize', recenterViewport);
-    return () => window.removeEventListener('resize', recenterViewport);
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', recenterViewport);
+      return () => window.removeEventListener('resize', recenterViewport);
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0 && !hasUserPannedRef.current) {
+        setPan({ x: width / 2, y: height / 2 });
+        setZoom(width < 768 ? 0.62 : 0.85);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [recenterViewport]);
 
   // Deterministically calculate orbital positions for all nodes
@@ -226,6 +245,9 @@ export const OrbitalCanvas: React.FC<OrbitalCanvasProps> = ({
     if (!isPanning) return;
     const dx = e.clientX - panStartRef.current.x;
     const dy = e.clientY - panStartRef.current.y;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      hasUserPannedRef.current = true;
+    }
     setPan({
       x: panStartRef.current.panX + dx,
       y: panStartRef.current.panY + dy,
